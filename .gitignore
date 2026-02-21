@@ -3,6 +3,13 @@
 *.log
 __pycache__/
 venv/
+*.session
+*.session-journal
+.env
+__pycache__/
+*.log
+*.pyc
+app.db
 *.jpg
 *.jpeg
 *.png

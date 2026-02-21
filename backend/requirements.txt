@@ -1,0 +1,9 @@
+telethon
+python-dotenv
+fastapi
+uvicorn
+cryptography
+sqlmodel
+python-multipart
+watchdog
+aiofiles

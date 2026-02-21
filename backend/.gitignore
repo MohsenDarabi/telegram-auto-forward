@@ -1,0 +1,14 @@
+.env
+*.session
+*.log
+__pycache__/
+venv/
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.mp3
+*.mp4
+*.mkv
+*.pdf
+*.zip
