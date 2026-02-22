@@ -1,4 +1,5 @@
 from fastapi import FastAPI, BackgroundTasks, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from telethon import TelegramClient
 from sqlmodel import Session, select
 from .core.config import settings
@@ -8,6 +9,16 @@ from .services.watcher import WatcherService
 from .db.models import create_db_and_tables, BackupJob, engine
 from contextlib import asynccontextmanager
 from typing import List
+import asyncio
+import subprocess
+
+def _pick_folder_macos():
+    # Uses macOS folder picker via AppleScript. Requires the host app (Terminal) to have filesystem access.
+    script = 'POSIX path of (choose folder with prompt "Select backup folder")'
+    result = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or "Folder picker cancelled")
+    return result.stdout.strip()
 
 # Global state
 client = TelegramClient(settings.SESSION_NAME, settings.API_ID, settings.API_HASH)
@@ -20,6 +31,7 @@ async def lifespan(app: FastAPI):
     # Startup
     create_db_and_tables()
     await client.start()
+    watcher.set_loop(asyncio.get_running_loop())
     
     # Start active backup jobs
     with Session(engine) as session:
@@ -35,6 +47,13 @@ async def lifespan(app: FastAPI):
     print("Telegram Client Disconnected")
 
 app = FastAPI(title="Telegram Forwarder & Cloud", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 @app.get("/status")
 async def get_status():
@@ -43,6 +62,13 @@ async def get_status():
         "backup": backup_service.progress,
         "is_connected": client.is_connected()
     }
+
+@app.post("/backup/pick-folder")
+async def pick_folder():
+    try:
+        return {"path": _pick_folder_macos()}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 # Forwarder Endpoints
 @app.post("/forwarder/start")

@@ -9,7 +9,7 @@ class ForwarderService:
     def __init__(self, client: TelegramClient):
         self.client = client
         self.is_running = False
-        self.progress = {"current": 0, "total": 0, "status": "idle"}
+        self.progress = {"current": 0, "total": 0, "status": "idle", "last_error": None}
 
     async def start_forwarding(self, source_url: str, dest_url: str, start_id: int = 0):
         if self.is_running:
@@ -17,8 +17,14 @@ class ForwarderService:
         
         self.is_running = True
         self.progress["status"] = "running"
+        self.progress["last_error"] = None
         
         try:
+            if not source_url or not dest_url:
+                self.progress["status"] = "error"
+                self.progress["last_error"] = "Source and destination channels are required."
+                return
+
             source = await self.client.get_entity(source_url)
             destination = await self.client.get_entity(dest_url)
 
@@ -57,12 +63,14 @@ class ForwarderService:
                 except errors.FloodWaitError as e:
                     await asyncio.sleep(e.seconds)
                 except Exception as e:
+                    self.progress["last_error"] = str(e)
                     print(f"Error: {e}")
                     continue
 
         finally:
             self.is_running = False
-            self.progress["status"] = "finished"
+            if self.progress["status"] != "error":
+                self.progress["status"] = "finished"
 
     def stop(self):
         self.is_running = False

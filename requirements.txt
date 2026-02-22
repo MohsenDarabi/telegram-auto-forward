@@ -1,2 +1,7 @@
 telethon
 python-dotenv
+fastapi
+uvicorn[standard]
+sqlmodel
+watchdog
+cryptography
