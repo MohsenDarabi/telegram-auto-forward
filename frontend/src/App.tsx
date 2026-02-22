@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import WebApp from '@twa-dev/sdk';
 import axios from 'axios';
-import { Shield, Forward, Settings, RefreshCw, Plus, Trash2, Power, FileArchive } from 'lucide-react';
+import { Forward, RefreshCw, Plus, Trash2, FileArchive, Square, Play } from 'lucide-react';
 
 interface BackupJob {
   id?: number;
@@ -20,14 +20,16 @@ interface Status {
     current_file: string; 
     status: string; 
     current_task: string;
-    task_progress: number; // 0-100
+    task_progress: number;
+    task_current_bytes: number;
+    task_total_bytes: number;
     active_job_id?: number;
   };
   is_connected: boolean;
 }
 
 const formatBytes = (bytes: number) => {
-  if (bytes === 0) return '0 B';
+  if (!bytes || bytes === 0) return '0 B';
   const k = 1024;
   const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
   const i = Math.floor(Math.log(bytes) / Math.log(k));
@@ -43,7 +45,7 @@ const formatDate = (dateStr?: string) => {
 function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const [jobs, setJobs] = useState<BackupJob[]>([]);
-  const [activeTab, setActiveTab] = useState<'forwarder' | 'backup' | 'settings'>('forwarder');
+  const [activeTab, setActiveTab] = useState<'forwarder' | 'backup' | 'settings'>('backup');
   const [showAddJob, setShowAddJob] = useState(false);
   const [newJob, setNewJob] = useState<BackupJob>({
     name: '', local_path: '', channel_id: '', password: '', is_active: true
@@ -54,25 +56,22 @@ function App() {
     WebApp.ready();
     WebApp.expand();
     
-    fetchStatus();
-    fetchJobs();
-
-    const interval = setInterval(fetchStatus, 1500);
+    const interval = setInterval(fetchData, 1500);
+    fetchData();
     return () => clearInterval(interval);
   }, []);
 
-  const fetchStatus = async () => {
+  const fetchData = async () => {
     try {
-      const res = await axios.get('/api/status');
-      setStatus(res.data);
-    } catch (e) { console.error(e); }
-  };
-
-  const fetchJobs = async () => {
-    try {
-      const res = await axios.get('/api/backup/jobs');
-      setJobs(res.data);
-    } catch (e) { console.error(e); }
+      const [statusRes, jobsRes] = await Promise.all([
+        axios.get('/api/status'),
+        axios.get('/api/backup/jobs')
+      ]);
+      setStatus(statusRes.data);
+      setJobs(jobsRes.data);
+    } catch (e) {
+      console.error("Connection error", e);
+    }
   };
 
   const addJob = async () => {
@@ -80,213 +79,218 @@ function App() {
       WebApp.showAlert("Please fill in all fields");
       return;
     }
-    
     setIsAdding(true);
     try {
       await axios.post('/api/backup/jobs', newJob);
       setNewJob({ name: '', local_path: '', channel_id: '', password: '', is_active: true });
       setShowAddJob(false);
-      await fetchJobs();
+      fetchData();
       WebApp.HapticFeedback.notificationOccurred('success');
     } catch (e: any) { 
-      console.error("Add job failed:", e);
-      WebApp.showAlert(`Failed to add channel: ${e.response?.data?.detail || e.message}`);
-      WebApp.HapticFeedback.notificationOccurred('error');
+      WebApp.showAlert(`Error: ${e.response?.data?.detail || e.message}`);
     } finally {
       setIsAdding(false);
     }
   };
 
   const deleteJob = async (id: number) => {
-    if (window.confirm("Delete this backup job?")) {
+    if (window.confirm("Delete this backup?")) {
       await axios.delete(`/api/backup/jobs/${id}`);
-      fetchJobs();
+      fetchData();
     }
   };
 
   const toggleJob = async (id: number) => {
     try {
       WebApp.HapticFeedback.impactOccurred('light');
-      // Optimistic update
-      setJobs(prev => prev.map(j => j.id === id ? { ...j, is_active: !j.is_active } : j));
-      
       await axios.post(`/api/backup/jobs/${id}/toggle`);
-      await fetchJobs();
-    } catch (e) {
-      console.error("Toggle failed", e);
-      await fetchJobs();
-      WebApp.showAlert("Failed to toggle backup status.");
+      fetchData();
+    } catch (e) { console.error(e); }
+  };
+
+  const startSync = async (id: number) => {
+    try {
+      await axios.post(`/api/backup/jobs/${id}/scan-now`);
+      WebApp.HapticFeedback.notificationOccurred('success');
+    } catch (e: any) {
+      WebApp.showAlert(`Failed: ${e.message}`);
     }
   };
 
+  const stopSync = async () => {
+    try {
+      await axios.post('/api/backup/jobs/stop');
+      WebApp.HapticFeedback.impactOccurred('medium');
+    } catch (e) { console.error(e); }
+  };
+
+  const isAnyJobRunning = status?.backup && status.backup.status !== 'idle';
+
   return (
-    <div className="min-h-screen bg-[var(--tg-theme-bg-color)] text-[var(--tg-theme-text-color)] font-sans p-4 pb-24">
+    <div className="min-h-screen bg-[var(--tg-theme-bg-color)] text-[var(--tg-theme-text-color)] p-4 pb-32">
       <header className="flex justify-between items-center mb-6">
-        <h1 className="text-xl font-bold">Forwarder Cloud</h1>
-        <div className={`h-3 w-3 rounded-full ${status?.is_connected ? 'bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)]' : 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)]'}`}></div>
+        <h1 className="text-2xl font-black italic tracking-tighter">CLOUD AGENT</h1>
+        <div className={`px-2 py-1 rounded-full text-[10px] font-bold ${status?.is_connected ? 'bg-green-500/20 text-green-500' : 'bg-red-500/20 text-red-500'}`}>
+          {status?.is_connected ? 'CONNECTED' : 'OFFLINE'}
+        </div>
       </header>
 
-      {/* Tabs */}
-      <div className="flex bg-[var(--tg-theme-secondary-bg-color)] p-1 rounded-xl mb-6 sticky top-0 z-10 shadow-sm border border-[var(--tg-theme-hint-color)] opacity-90">
-        <button onClick={() => setActiveTab('forwarder')} className={`flex-1 flex flex-col items-center py-2 rounded-lg transition ${activeTab === 'forwarder' ? 'bg-[var(--tg-theme-button-color)] text-[var(--tg-theme-button-text-color)]' : ''}`}><Forward size={20} /><span className="text-[10px] mt-1">Forwarder</span></button>
-        <button onClick={() => setActiveTab('backup')} className={`flex-1 flex flex-col items-center py-2 rounded-lg transition ${activeTab === 'backup' ? 'bg-[var(--tg-theme-button-color)] text-[var(--tg-theme-button-text-color)]' : ''}`}><Shield size={20} /><span className="text-[10px] mt-1">Cloud</span></button>
-        <button onClick={() => setActiveTab('settings')} className={`flex-1 flex flex-col items-center py-2 rounded-lg transition ${activeTab === 'settings' ? 'bg-[var(--tg-theme-button-color)] text-[var(--tg-theme-button-text-color)]' : ''}`}><Settings size={20} /><span className="text-[10px] mt-1">Settings</span></button>
+      {/* Main Tabs */}
+      <div className="flex bg-[var(--tg-theme-secondary-bg-color)] p-1 rounded-2xl mb-8 border border-[var(--tg-theme-hint-color)]/20 shadow-inner">
+        {['forwarder', 'backup', 'settings'].map((tab) => (
+          <button 
+            key={tab}
+            onClick={() => setActiveTab(tab as any)}
+            className={`flex-1 py-2.5 rounded-xl text-xs font-bold uppercase transition-all ${activeTab === tab ? 'bg-[var(--tg-theme-button-color)] text-[var(--tg-theme-button-text-color)] shadow-lg scale-[1.02]' : 'opacity-50'}`}
+          >
+            {tab}
+          </button>
+        ))}
       </div>
 
-      <main>
-        {activeTab === 'forwarder' && (
-          <div className="bg-[var(--tg-theme-secondary-bg-color)] p-4 rounded-2xl shadow-sm">
-            <h2 className="font-semibold mb-4 flex items-center gap-2"><Forward size={18} className="text-blue-500" /> Channel Forwarder</h2>
-            <div className="space-y-3">
-              <div className="flex justify-between text-sm opacity-70"><span>Status</span><span className="capitalize font-medium text-blue-500">{status?.forwarder.status || 'Idle'}</span></div>
-              {status?.forwarder.status === 'running' && (
-                <div className="space-y-1">
-                  <div className="w-full bg-gray-200 rounded-full h-2 overflow-hidden"><div className="bg-blue-500 h-full transition-all duration-500" style={{ width: `${(status.forwarder.current / status.forwarder.total) * 100}%` }}></div></div>
-                  <p className="text-[10px] text-right opacity-50">{status.forwarder.current} / {status.forwarder.total}</p>
-                </div>
-              )}
-              <div className="flex gap-2 pt-2">
-                <button onClick={() => axios.post('/api/forwarder/start')} disabled={status?.forwarder.status === 'running'} className="flex-1 bg-blue-500 text-white py-3 rounded-xl font-medium disabled:opacity-50">Start</button>
-                <button onClick={() => axios.post('/api/forwarder/stop')} className="flex-1 bg-red-500 text-white py-3 rounded-xl font-medium">Stop</button>
-              </div>
-            </div>
-          </div>
-        )}
-
+      <main className="space-y-6">
         {activeTab === 'backup' && (
-          <div className="space-y-4">
-            <div className="flex justify-between items-center mb-2">
-              <h2 className="font-semibold flex items-center gap-2"><Shield size={18} className="text-green-500" /> Backup Channels</h2>
-              <button onClick={() => setShowAddJob(!showAddJob)} className="bg-blue-500 text-white p-2 rounded-full shadow-lg"><Plus size={20} /></button>
+          <>
+            <div className="flex justify-between items-center">
+              <h2 className="text-lg font-bold flex items-center gap-2 underline decoration-green-500 decoration-4">Backup Channels</h2>
+              <button onClick={() => setShowAddJob(!showAddJob)} className="bg-[var(--tg-theme-button-color)] text-white p-2 rounded-xl"><Plus size={20} /></button>
             </div>
 
             {showAddJob && (
-              <div className="bg-[var(--tg-theme-secondary-bg-color)] p-4 rounded-2xl space-y-3 animate-in fade-in zoom-in duration-200 shadow-lg">
-                <input type="text" placeholder="Name (e.g., Mac Backup)" className="w-full p-3 rounded-xl bg-[var(--tg-theme-bg-color)] border-none text-sm" value={newJob.name} onChange={e => setNewJob({...newJob, name: e.target.value})} />
-                <input type="text" placeholder="Local Path" className="w-full p-3 rounded-xl bg-[var(--tg-theme-bg-color)] border-none text-sm" value={newJob.local_path} onChange={e => setNewJob({...newJob, local_path: e.target.value})} />
-                <input type="text" placeholder="Channel ID / URL" className="w-full p-3 rounded-xl bg-[var(--tg-theme-bg-color)] border-none text-sm" value={newJob.channel_id} onChange={e => setNewJob({...newJob, channel_id: e.target.value})} />
+              <div className="bg-[var(--tg-theme-secondary-bg-color)] p-5 rounded-3xl space-y-4 shadow-xl border border-blue-500/30">
+                <input type="text" placeholder="Device Name" className="w-full p-3 rounded-xl bg-[var(--tg-theme-bg-color)] border-none text-sm" value={newJob.name} onChange={e => setNewJob({...newJob, name: e.target.value})} />
+                <input type="text" placeholder="Local Path (/Users/...)" className="w-full p-3 rounded-xl bg-[var(--tg-theme-bg-color)] border-none text-sm" value={newJob.local_path} onChange={e => setNewJob({...newJob, local_path: e.target.value})} />
+                <input type="text" placeholder="Telegram Channel Link" className="w-full p-3 rounded-xl bg-[var(--tg-theme-bg-color)] border-none text-sm" value={newJob.channel_id} onChange={e => setNewJob({...newJob, channel_id: e.target.value})} />
                 <input type="password" placeholder="Encryption Password" className="w-full p-3 rounded-xl bg-[var(--tg-theme-bg-color)] border-none text-sm" value={newJob.password} onChange={e => setNewJob({...newJob, password: e.target.value})} />
-                <button 
-                  onClick={addJob} 
-                  disabled={isAdding}
-                  className="w-full bg-blue-500 text-white py-3 rounded-xl font-bold disabled:opacity-50 flex items-center justify-center gap-2"
-                >
-                  {isAdding ? <><RefreshCw size={18} className="animate-spin" /> Adding...</> : 'Add Channel'}
+                <button onClick={addJob} disabled={isAdding} className="w-full bg-green-600 text-white py-4 rounded-2xl font-black uppercase tracking-widest disabled:opacity-50">
+                  {isAdding ? 'Creating...' : 'Register Device'}
                 </button>
               </div>
             )}
 
             <div className="space-y-4">
               {jobs.map(job => (
-                <div key={job.id} className={`bg-[var(--tg-theme-secondary-bg-color)] p-4 rounded-2xl relative overflow-hidden border-2 transition-all duration-300 ${job.is_active ? 'border-blue-500/40 shadow-md' : 'border-transparent opacity-80'}`}>
-                  <div className="flex justify-between items-start mb-3">
-                    <div className="flex-1">
-                      <h3 className="font-bold flex items-center gap-2 truncate max-w-[180px]">
-                        {job.name}
-                        {job.is_active && <span className="flex h-2 w-2 rounded-full bg-green-500 animate-pulse"></span>}
-                      </h3>
-                      <div className="flex flex-col gap-0.5 mt-1">
-                        <p className="text-[10px] opacity-60 truncate max-w-[220px]">{job.local_path}</p>
-                        <div className="flex items-center gap-2 text-[9px] font-medium">
-                          <span className="text-blue-500 uppercase tracking-tighter">Size: {formatBytes(job.total_size_bytes || 0)}</span>
-                          <span className="opacity-40">|</span>
-                          <span className="text-gray-500 uppercase tracking-tighter">Last Update: {formatDate(job.last_successful_backup)}</span>
-                        </div>
+                <div key={job.id} className={`bg-[var(--tg-theme-secondary-bg-color)] p-5 rounded-[2rem] border-2 transition-all ${job.is_active ? 'border-green-500/30 shadow-md' : 'border-transparent opacity-70'}`}>
+                  <div className="flex justify-between items-start mb-4">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <h3 className="font-black text-lg truncate">{job.name}</h3>
+                        {job.is_active && <span className="h-2 w-2 rounded-full bg-green-500 animate-pulse"></span>}
                       </div>
+                      <p className="text-[10px] opacity-50 truncate font-mono">{job.local_path}</p>
                     </div>
                     <div className="flex gap-2">
-                      <button 
-                        onClick={() => toggleJob(job.id!)} 
-                        className={`p-2.5 rounded-xl transition-all duration-300 ${job.is_active ? 'bg-green-500 text-white shadow-md shadow-green-500/20' : 'bg-gray-300 text-gray-500'}`}
-                      >
-                        <Power size={18} />
+                      <button onClick={() => toggleJob(job.id!)} className={`w-12 h-6 rounded-full relative transition-all ${job.is_active ? 'bg-green-500' : 'bg-gray-400'}`}>
+                        <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${job.is_active ? 'right-1' : 'left-1'}`}></div>
                       </button>
-                      <button onClick={() => deleteJob(job.id!)} className="p-2.5 text-red-500 rounded-xl hover:bg-red-500/10 transition-colors">
-                        <Trash2 size={18} />
-                      </button>
+                      <button onClick={() => deleteJob(job.id!)} className="text-red-500 p-1"><Trash2 size={18} /></button>
                     </div>
                   </div>
 
-                  {/* Individual Job Progress */}
-                  {job.is_active && status && status.backup.active_job_id === job.id && status.backup.status !== 'idle' && (
-                    <div className="mt-4 p-3 bg-[var(--tg-theme-bg-color)] rounded-xl border border-blue-500/20 animate-in slide-in-from-bottom-2 duration-300">
-                      <div className="flex justify-between text-[10px] mb-2 items-center">
-                        <span className="flex items-center gap-1.5 font-semibold text-blue-500">
-                          {status.backup.current_task === 'Compressing' && <FileArchive size={12} className="animate-bounce" />}
-                          {status.backup.current_task === 'Uploading' && <Forward size={12} className="animate-pulse" />}
+                  <div className="grid grid-cols-2 gap-3 mb-4">
+                    <div className="bg-[var(--tg-theme-bg-color)] p-3 rounded-2xl">
+                      <p className="text-[9px] uppercase opacity-40 font-bold">Total Space</p>
+                      <p className="text-xs font-black text-blue-500">{formatBytes(job.total_size_bytes || 0)}</p>
+                    </div>
+                    <div className="bg-[var(--tg-theme-bg-color)] p-3 rounded-2xl">
+                      <p className="text-[9px] uppercase opacity-40 font-bold">Last Sync</p>
+                      <p className="text-xs font-black">{formatDate(job.last_successful_backup)}</p>
+                    </div>
+                  </div>
+
+                  {/* Sync Actions */}
+                  <div className="flex gap-2">
+                    {status?.backup && status.backup.active_job_id === job.id && status.backup.status !== 'idle' ? (
+                      <button onClick={stopSync} className="flex-1 bg-red-500 text-white py-3 rounded-2xl font-bold text-xs flex items-center justify-center gap-2">
+                        <Square size={14} fill="currentColor" /> STOP SYNC
+                      </button>
+                    ) : (
+                      <button onClick={() => startSync(job.id!)} className="flex-1 bg-[var(--tg-theme-button-color)] text-white py-3 rounded-2xl font-bold text-xs flex items-center justify-center gap-2">
+                        <Play size={14} fill="currentColor" /> START FULL SYNC
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Detailed Progress */}
+                  {status && status.backup.active_job_id === job.id && status.backup.status !== 'idle' && (
+                    <div className="mt-6 space-y-3 bg-[var(--tg-theme-bg-color)] p-4 rounded-2xl border border-blue-500/20 shadow-inner">
+                      <div className="flex justify-between items-center text-[10px]">
+                        <span className="font-black text-blue-500 uppercase flex items-center gap-1">
+                          {status.backup.current_task === 'Uploading' ? <RefreshCw size={12} className="animate-spin" /> : <FileArchive size={12} />}
                           {status.backup.current_task}
                         </span>
-                        <span className="opacity-60 text-[9px] truncate max-w-[120px]">{status.backup.current_file}</span>
+                        <span className="opacity-50 font-mono truncate max-w-[150px]">{status.backup.current_file}</span>
                       </div>
-                      <div className="w-full bg-gray-200 rounded-full h-1.5 overflow-hidden">
+                      
+                      <div className="relative h-4 bg-gray-200/50 rounded-full overflow-hidden">
                         <div 
-                          className={`h-full transition-all duration-500 ${status.backup.status === 'Error' ? 'bg-red-500' : 'bg-blue-500'}`}
+                          className="absolute inset-y-0 left-0 bg-blue-500 transition-all duration-500" 
                           style={{ width: `${status.backup.task_progress}%` }}
                         ></div>
+                        <div className="absolute inset-0 flex items-center justify-center text-[9px] font-black text-white mix-blend-difference">
+                          {status.backup.task_progress}%
+                        </div>
                       </div>
-                      <div className="flex justify-between mt-1.5">
-                         <span className="text-[9px] font-bold text-blue-600">{status.backup.task_progress}%</span>
-                         <span className="text-[9px] opacity-40 italic">{status.backup.status}</span>
-                      </div>
-                    </div>
-                  )}
 
-                  {!job.is_active && (
-                    <div className="mt-2 text-[9px] uppercase tracking-widest font-black text-gray-400 flex items-center gap-1">
-                      <div className="h-1 w-1 rounded-full bg-gray-400"></div> Sync Paused
+                      <div className="flex justify-between text-[9px] font-bold">
+                        <span className="opacity-60">{formatBytes(status.backup.task_current_bytes)} / {formatBytes(status.backup.task_total_bytes)}</span>
+                        <span className="text-blue-500">{status.backup.status}</span>
+                      </div>
                     </div>
                   )}
                 </div>
               ))}
-              {jobs.length === 0 && (
-                <div className="text-center py-16 px-6 bg-[var(--tg-theme-secondary-bg-color)] rounded-[2rem] opacity-50 border-2 border-dashed border-[var(--tg-theme-hint-color)]">
-                  <Shield size={48} className="mx-auto mb-4 opacity-10" />
-                  <p className="text-sm font-bold">Safe Deposit Box Empty</p>
-                  <p className="text-xs mt-1">Tap the plus to start securing your data.</p>
-                </div>
-              )}
             </div>
+          </>
+        )}
 
-            {status && status.backup.status !== 'idle' && status.backup.status !== 'Success' && (
-              <div className="fixed bottom-24 left-6 right-6 bg-blue-600 text-white p-4 rounded-2xl shadow-2xl flex items-center gap-4 animate-in slide-in-from-bottom-8 duration-500 z-50">
-                <div className="bg-white/20 p-2 rounded-lg">
-                  <RefreshCw size={20} className="animate-spin" />
-                </div>
-                <div className="text-xs flex-1">
-                  <p className="font-black uppercase tracking-wider">Cloud Synchronization</p>
-                  <p className="opacity-90 font-medium">{status.backup.current_task}: {status.backup.task_progress}%</p>
-                </div>
+        {activeTab === 'forwarder' && (
+          <div className="bg-[var(--tg-theme-secondary-bg-color)] p-6 rounded-[2.5rem] border border-blue-500/20 shadow-xl text-center">
+            <Forward size={48} className="mx-auto mb-4 text-blue-500 opacity-20" />
+            <h2 className="text-xl font-black mb-2 italic">CHANNEL FORWARDER</h2>
+            <div className="space-y-4">
+              <div className="flex justify-between p-3 bg-[var(--tg-theme-bg-color)] rounded-2xl text-xs font-bold">
+                <span className="opacity-40">PROGRESS</span>
+                <span className="text-blue-500">{status?.forwarder.current} / {status?.forwarder.total}</span>
               </div>
-            )}
+              <div className="flex gap-2">
+                <button onClick={() => axios.post('/api/forwarder/start')} className="flex-1 bg-blue-500 text-white py-4 rounded-2xl font-black">START</button>
+                <button onClick={() => axios.post('/api/forwarder/stop')} className="flex-1 bg-red-500 text-white py-4 rounded-2xl font-black">STOP</button>
+              </div>
+            </div>
           </div>
         )}
 
         {activeTab === 'settings' && (
           <div className="space-y-4">
-             <div className="bg-orange-500/10 p-4 rounded-2xl border border-orange-500/20 text-orange-700 text-[11px] leading-relaxed">
-              <strong className="block mb-1">🔐 Zero-Knowledge Encryption</strong>
-              Your files are compressed and encrypted locally using AES-256 before upload. Telegram only sees encrypted blobs. If you lose your password, your backups are gone forever.
+            <div className="bg-orange-500/10 p-5 rounded-3xl border border-orange-500/20">
+              <p className="text-xs font-bold text-orange-700 leading-relaxed italic">
+                Files are compressed (.zip) and encrypted (AES-256) locally. Telegram acts as a raw data host. Your Mac is the gatekeeper.
+              </p>
             </div>
-            <div className="bg-[var(--tg-theme-secondary-bg-color)] p-4 rounded-2xl space-y-2 shadow-sm">
-               <div className="flex justify-between items-center py-3 border-b border-[var(--tg-theme-bg-color)]">
-                 <span className="text-sm font-medium">Auto-Compress</span>
-                 <div className="h-5 w-10 bg-green-500 rounded-full relative"><div className="absolute right-1 top-1 h-3 w-3 bg-white rounded-full"></div></div>
-               </div>
-               <button className="w-full flex justify-between items-center py-3 border-b border-[var(--tg-theme-bg-color)]">
-                 <span className="text-sm font-medium">App Version</span>
-                 <span className="text-xs opacity-50">1.2.5 PRO</span>
-               </button>
-               <button className="w-full flex justify-between items-center py-3" onClick={() => WebApp.close()}>
-                 <span className="text-sm font-bold text-red-500">Exit Application</span>
-               </button>
+            <div className="bg-[var(--tg-theme-secondary-bg-color)] p-4 rounded-3xl space-y-4">
+              <button className="w-full text-left p-4 bg-[var(--tg-theme-bg-color)] rounded-2xl flex justify-between font-bold text-sm">
+                <span>Auto-Zip Logic</span><span className="text-green-500">ENABLED</span>
+              </button>
+              <button onClick={() => WebApp.close()} className="w-full p-4 bg-red-500/10 text-red-500 rounded-2xl font-black uppercase tracking-widest text-sm">
+                Shutdown UI
+              </button>
             </div>
           </div>
         )}
       </main>
 
-      <footer className="mt-12 text-center opacity-30 text-[9px] uppercase tracking-[0.2em] font-bold">
-        Secure Cloud Protocol v2
-      </footer>
+      {/* Global Status Banner */}
+      {isAnyJobRunning && (
+        <div className="fixed bottom-6 left-6 right-6 bg-black text-white p-4 rounded-[2rem] shadow-2xl z-50 flex items-center gap-4 animate-in slide-in-from-bottom-10">
+          <div className="bg-blue-500 p-2 rounded-xl animate-pulse"><RefreshCw size={20} className="animate-spin" /></div>
+          <div className="flex-1 min-w-0">
+            <p className="text-[10px] font-black uppercase tracking-widest opacity-60">{status?.backup.status}</p>
+            <p className="text-xs font-bold truncate">{status?.backup.current_file}</p>
+          </div>
+          <button onClick={stopSync} className="bg-white/10 p-2 rounded-xl"><Square size={16} /></button>
+        </div>
+      )}
     </div>
   );
 }

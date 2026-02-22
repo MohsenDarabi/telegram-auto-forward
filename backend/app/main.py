@@ -110,6 +110,18 @@ async def toggle_job(job_id: int):
         print(f"Database updated for Job {job_id}")
         return job
 
+@app.post("/backup/jobs/{job_id}/scan-now")
+async def scan_job_manually(job_id: int, background_tasks: BackgroundTasks):
+    print(f"--- MANUAL SCAN REQUEST RECEIVED FOR JOB {job_id} ---")
+    background_tasks.add_task(backup_service.scan_job_files, job_id)
+    return {"message": f"Manual scan for Job {job_id} started in background."}
+
+@app.post("/backup/jobs/stop")
+async def stop_scan_manually():
+    print(f"--- STOP SCAN REQUEST RECEIVED ---")
+    backup_service.stop_scan()
+    return {"message": "Stop requested."}
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)
